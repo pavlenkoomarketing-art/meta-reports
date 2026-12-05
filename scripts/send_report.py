@@ -12,6 +12,8 @@ FB_APP_ID          = os.environ["FB_APP_ID"]
 FB_APP_SECRET      = os.environ["FB_APP_SECRET"]
 FB_ACCESS_TOKEN    = os.environ["FB_ACCESS_TOKEN"]
 
+CLAUDE_MODEL = "claude-sonnet-5-5"
+
 ACCOUNTS = [
     {
         "id": "act_2474323176012939",
@@ -103,6 +105,23 @@ PRIORITY_MAP = {
         "onsite_conversion.total_messaging_connection",
     ],
 }
+
+def safe_err(e):
+    """Короткий текст ошибки без URL, токенов и секретов."""
+    resp = getattr(e, "response", None)
+    if resp is not None and hasattr(resp, "status_code"):
+        msg = ""
+        try:
+            j = resp.json()
+            err = j.get("error")
+            if isinstance(err, dict):
+                msg = err.get("message", "")
+            else:
+                msg = j.get("description", "")
+        except Exception:
+            msg = ""
+        return f"HTTP {resp.status_code}: {str(msg)[:200]}".strip()
+    return type(e).__name__
 
 def get_result_from_actions(actions, objective):
     actions_map = {}
@@ -300,19 +319,20 @@ def get_actions_and_text(campaigns, yesterday_campaigns, client_context, is_week
 - Конкретні назви кампаній і цифри
 - Мова: українська"""
 
-    message = client.messages.create(
-        model="claude-sonnet-4-5",
-        max_tokens=700,
-        messages=[{"role": "user", "content": prompt}],
-    )
     try:
+        message = client.messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=700,
+            messages=[{"role": "user", "content": prompt}],
+        )
         text = message.content[0].text.strip()
         if "```" in text:
             text = text.split("```")[1].replace("json", "").strip()
         data = json.loads(text)
         return data.get("actions", [])
-    except:
-        return ["Перевірити показники кампаній"]
+    except Exception as e:
+        print(f"Claude analysis failed: {safe_err(e)}")
+        return ["Аналіз тимчасово недоступний, перевірте показники кампаній вручну"]
 
 def wrap_text(draw, text, font, max_width):
     words = text.split()
@@ -516,7 +536,7 @@ def send_report(account, photo_bytes, caption):
             r.raise_for_status()
             print(f"Sent to {chat_id}!")
         except Exception as e:
-            print(f"Error sending to {chat_id}: {e}")
+            print(f"Error sending to {chat_id}: {safe_err(e)}")
 
 def send_error(account, text):
     bot_token = account.get("bot_token", "")
@@ -529,7 +549,7 @@ def send_error(account, text):
         r = requests.post(url, json={"chat_id": chat_ids[0], "text": text}, timeout=15)
         r.raise_for_status()
     except Exception as e:
-        print(f"Error sending error message: {e}")
+        print(f"Error sending error message: {safe_err(e)}")
 
 def build_caption(account_name, summary_text, yesterday_campaigns, campaigns):
     today = datetime.utcnow().strftime("%d.%m.%Y")
@@ -625,8 +645,8 @@ def main():
             send_report(account, photo, caption)
 
         except Exception as e:
-            print(f"Exception for {account['name']}: {e}")
-            send_error(account, f"❌ Помилка {account['name']}: {e}")
+            print(f"Exception for {account['name']}: {safe_err(e)}")
+            send_error(account, f"❌ Помилка {account['name']}: {safe_err(e)}")
 
 if __name__ == "__main__":
     main()
